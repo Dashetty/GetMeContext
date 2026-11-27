@@ -6,7 +6,7 @@ from langchain_core.embeddings import Embeddings
 from utils.vector_store import (
     GeminiEmbeddings,
     build_vector_store,
-    clear_vector_store,
+    delete_collection,
     split_documents,
 )
 
@@ -67,15 +67,14 @@ def test_gemini_embeddings_route_documents_and_queries_separately():
     assert queries.seen == ["q"]
 
 
-def test_build_and_clear_vector_store(tmp_path, monkeypatch):
+def test_build_vector_store_indexes_documents(monkeypatch):
     monkeypatch.setattr(
         "utils.vector_store.get_embeddings",
         lambda settings=None: HashEmbeddings(),
     )
-    persist_dir = tmp_path / "chroma"
     documents = [
         Document(
-            page_content="ChromaDB stores embeddings persistently on disk.",
+            page_content="ChromaDB stores embeddings for semantic retrieval.",
             metadata={"source": "a.pdf", "page": 0},
         ),
         Document(
@@ -84,14 +83,41 @@ def test_build_and_clear_vector_store(tmp_path, monkeypatch):
         ),
     ]
 
-    store, chunks = build_vector_store(
-        documents, persist_dir=persist_dir, collection_name="test"
-    )
+    store, chunks, name = build_vector_store(documents, collection_name="test")
 
     assert len(chunks) == 2
-    assert store.similarity_search("embeddings", k=1)
+    assert name.startswith("test-")
+    results = store.similarity_search("embeddings", k=1)
+    assert results
+    assert results[0].metadata["source"] == "a.pdf"
 
-    clear_vector_store(persist_dir=persist_dir, collection_name="test")
 
-    assert persist_dir.exists()
-    assert not (persist_dir / "chroma.sqlite3").exists()
+def test_each_build_gets_an_isolated_index(monkeypatch):
+    monkeypatch.setattr(
+        "utils.vector_store.get_embeddings",
+        lambda settings=None: HashEmbeddings(),
+    )
+    apple = [Document(page_content="apple pie recipe", metadata={"source": "a.pdf"})]
+    banana = [Document(page_content="banana bread recipe", metadata={"source": "b.pdf"})]
+
+    first, _, first_name = build_vector_store(apple, collection_name="test")
+    second, _, second_name = build_vector_store(banana, collection_name="test")
+
+    assert first_name != second_name
+    first_hits = first.similarity_search("apple", k=5)
+    second_hits = second.similarity_search("banana", k=5)
+
+    assert all("apple" in hit.page_content for hit in first_hits)
+    assert all("banana" in hit.page_content for hit in second_hits)
+
+    # Rebuilding with replace_collection removes the previous index; a missing
+    # name is a no-op, which keeps reset paths safe.
+    delete_collection(first_name)
+    delete_collection(None)
+    delete_collection("does-not-exist")
+
+    third, _, third_name = build_vector_store(
+        banana, collection_name="test", replace_collection=second_name
+    )
+    assert third_name != second_name
+    assert third.similarity_search("banana", k=1)

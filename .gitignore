@@ -49,8 +49,6 @@ env/
 .DS_Store
 Thumbs.db
 
-# Data & DB (keep structure, ignore contents)
+# Data (keep structure, ignore contents)
 data/*.pdf
-chroma_db/*
-!chroma_db/.gitkeep
 !data/.gitkeep

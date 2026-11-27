@@ -18,7 +18,7 @@ from utils.helpers import (
 )
 from utils.pdf_loader import PDFLoadError, load_pdf
 from utils.rag_chain import RAGPipeline, Source, create_rag_pipeline
-from utils.vector_store import build_vector_store, clear_vector_store
+from utils.vector_store import build_vector_store, delete_collection
 
 st.set_page_config(
     page_title="GetMeContext — PDF Q&A",
@@ -56,16 +56,17 @@ def init_state() -> None:
         "chunk_count": 0,
         "upload_signature": None,
         "index_error": None,
+        "index_collection_name": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
 
 
-def reset_index(clear_store: bool = True, clear_uploads: bool = False) -> None:
+def reset_index(clear_uploads: bool = False) -> None:
     """Forget the current index and conversation."""
-    if clear_store:
-        clear_vector_store()
+    delete_collection(st.session_state.index_collection_name)
+    st.session_state.index_collection_name = None
     st.session_state.pipeline = None
     st.session_state.indexed_files = []
     st.session_state.chunk_count = 0
@@ -92,8 +93,6 @@ def index_uploads(
     Returns ``(summaries, chunk_count, warnings)`` and raises when nothing
     could be indexed. UI feedback is left to the caller.
     """
-    clear_vector_store()
-
     documents = []
     summaries: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -123,8 +122,11 @@ def index_uploads(
             "None of the uploaded files could be read." + (f" {detail}" if detail else "")
         )
 
-    vector_store, chunks = build_vector_store(documents)
+    vector_store, chunks, collection_name = build_vector_store(
+        documents, replace_collection=st.session_state.index_collection_name
+    )
     st.session_state.pipeline = create_rag_pipeline(vector_store)
+    st.session_state.index_collection_name = collection_name
     st.session_state.indexed_files = summaries
     st.session_state.chunk_count = len(chunks)
     st.session_state.messages = []
@@ -249,7 +251,7 @@ def render_sidebar(settings: Settings) -> None:
         st.caption(f"Embeddings: `{settings.embedding_model}`")
         st.caption(
             "Uploaded PDFs are deleted after indexing; the searchable text index "
-            "is local and rebuilt for each new upload."
+            "is kept in memory for this session only."
         )
 
 

@@ -13,7 +13,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -87,7 +86,6 @@ class Settings:
     chunk_overlap: int
     top_k: int
     conversation_window: int
-    persist_dir: Path
     collection_name: str
     max_upload_mb: int
 
@@ -116,7 +114,6 @@ def get_settings() -> Settings:
         chunk_overlap=_get_int("CHUNK_OVERLAP", 200),
         top_k=_get_int("TOP_K", 5),
         conversation_window=_get_int("CONVERSATION_WINDOW", 3),
-        persist_dir=Path(get_setting("CHROMA_PERSIST_DIR", "chroma_db") or "chroma_db"),
         collection_name=get_setting("CHROMA_COLLECTION", "docquery_docs") or "docquery_docs",
         max_upload_mb=_get_int("MAX_UPLOAD_MB", 50),
     )

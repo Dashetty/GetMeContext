@@ -19,7 +19,6 @@ def test_defaults_when_nothing_is_configured(monkeypatch):
         "CHUNK_OVERLAP",
         "TOP_K",
         "CONVERSATION_WINDOW",
-        "CHROMA_PERSIST_DIR",
         "CHROMA_COLLECTION",
     ]:
         monkeypatch.delenv(name, raising=False)

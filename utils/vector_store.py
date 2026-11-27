@@ -1,16 +1,26 @@
 """Vector store management.
 
 Pipeline: split documents into overlapping chunks → embed with Gemini →
-persist in ChromaDB. The app keeps a single collection that is rebuilt
-whenever the set of uploaded PDFs changes.
+store in a session-scoped ChromaDB index.
+
+The index lives in memory rather than on disk on purpose:
+
+- the app rebuilds the index whenever the uploaded PDF set changes, so there
+  is nothing to persist between uploads;
+- every build uses a uniquely named collection, so concurrent visitors can
+  never read or overwrite each other's documents (Chroma reuses one shared
+  in-memory system across ephemeral clients, so the collection name is what
+  actually isolates each index);
+- keeping SQLite off the filesystem avoids file-lock failures on network or
+  NTFS mounts and on ephemeral cloud filesystems.
 """
 
 from __future__ import annotations
 
-import shutil
-from pathlib import Path
+import uuid
 from typing import List, Optional, Tuple
 
+import chromadb
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
@@ -70,16 +80,30 @@ def split_documents(
     return splitter.split_documents(documents)
 
 
+def delete_collection(collection_name: Optional[str]) -> None:
+    """Remove an in-memory collection, ignoring missing/already-closed ones."""
+    if not collection_name:
+        return
+    try:
+        chromadb.EphemeralClient().delete_collection(name=collection_name)
+    except Exception:  # noqa: BLE001 - cleanup must never break the app
+        pass
+
+
 def build_vector_store(
     documents: List[Document],
-    persist_dir: Optional[str | Path] = None,
     collection_name: Optional[str] = None,
-) -> Tuple[Chroma, List[Document]]:
-    """Chunk, embed, and persist documents in ChromaDB.
+    replace_collection: Optional[str] = None,
+) -> Tuple[Chroma, List[Document], str]:
+    """Chunk, embed, and index documents in an in-memory Chroma collection.
+
+    Every call creates a uniquely named collection. This is essential because
+    Chroma's ephemeral clients share one system: a fixed name would let one
+    session's upload collide with another's.
 
     Returns:
-        A tuple of ``(vector_store, chunks)`` so callers can report how many
-        chunks were indexed.
+        ``(vector_store, chunks, collection_name)``. The caller keeps the name
+        so it can delete the collection when the index is replaced or reset.
     """
     settings = get_settings()
     if not documents:
@@ -89,40 +113,13 @@ def build_vector_store(
     if not chunks:
         raise ValueError("No text chunks could be created from the uploaded PDFs.")
 
+    client = chromadb.EphemeralClient()
+    delete_collection(replace_collection)
+    name = f"{collection_name or settings.collection_name}-{uuid.uuid4().hex[:12]}"
     vector_store = Chroma.from_documents(
         documents=chunks,
         embedding=get_embeddings(settings),
-        persist_directory=str(persist_dir or settings.persist_dir),
-        collection_name=collection_name or settings.collection_name,
+        client=client,
+        collection_name=name,
     )
-    return vector_store, chunks
-
-
-def clear_vector_store(
-    persist_dir: Optional[str | Path] = None,
-    collection_name: Optional[str] = None,
-) -> None:
-    """Delete all persisted vectors so the next upload starts clean."""
-    settings = get_settings()
-    path = Path(persist_dir or settings.persist_dir)
-    collection = collection_name or settings.collection_name
-
-    if not path.exists():
-        path.mkdir(parents=True, exist_ok=True)
-        return
-
-    # Best-effort collection drop first; this keeps the SQLite catalogue tidy
-    # even if a file lock prevents removing the directory in the same call.
-    try:
-        import chromadb
-
-        client = chromadb.PersistentClient(path=str(path))
-        try:
-            client.delete_collection(name=collection)
-        except Exception:  # noqa: BLE001 - missing collection is fine
-            pass
-    except Exception:  # noqa: BLE001 - chromadb unavailable/corrupt
-        pass
-
-    shutil.rmtree(path, ignore_errors=True)
-    path.mkdir(parents=True, exist_ok=True)
+    return vector_store, chunks, name

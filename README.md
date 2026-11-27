@@ -36,8 +36,8 @@ deployment.
 - **Transparent failures** — ingestion and API errors are surfaced with actionable
   messages instead of silent empty answers.
 - **Downloadable transcript** — export the conversation and its sources as Markdown.
-- **Local-first storage** — the vector index lives in ChromaDB on disk; document
-  text is sent to Google only for embedding and for answering questions.
+- **Session-scoped retrieval** — each session gets its own in-memory Chroma index;
+  document text is sent to Google only for embedding and for answering questions.
 
 ## Architecture
 
@@ -61,7 +61,7 @@ flowchart LR
 
 **Ingestion:** each PDF is parsed page by page, split into 1,000-character chunks
 with 200-character overlap, embedded with `gemini-embedding-001`, and written to a
-persistent Chroma collection.
+session-scoped Chroma collection held in memory.
 
 **Retrieval:** follow-up questions are condensed using recent chat history, then the
 top-5 most similar chunks are retrieved.
@@ -78,7 +78,7 @@ numbered sources.
 | Orchestration | LangChain (LCEL-friendly) | Composable retrieval/generation pieces |
 | Embeddings | Gemini `gemini-embedding-001` | No extra vendor, strong multilingual retrieval |
 | LLM | Gemini `gemini-3.5-flash-lite` | Free-tier friendly, ~500 req/day, configurable |
-| Vector store | ChromaDB | Local persistence, zero infrastructure |
+| Vector store | ChromaDB (in-memory) | Per-session isolation, zero infrastructure |
 | PDF parsing | pypdf | Page-level text extraction and metadata |
 | Quality | pytest + ruff + GitHub Actions | Regression safety and consistent style |
 
@@ -117,8 +117,7 @@ deployed. Environment variables take priority; defaults are sensible.
 | `CHUNK_OVERLAP` | `200` | Overlap between chunks |
 | `TOP_K` | `5` | Retrieved chunks per question |
 | `CONVERSATION_WINDOW` | `3` | Previous turns used as memory |
-| `CHROMA_PERSIST_DIR` | `chroma_db` | Local vector store directory |
-| `CHROMA_COLLECTION` | `docquery_docs` | Chroma collection name |
+| `CHROMA_COLLECTION` | `docquery_docs` | Chroma collection name prefix |
 | `MAX_UPLOAD_MB` | `50` | Per-file upload limit |
 
 ### Choosing a free model
@@ -173,8 +172,9 @@ environment variables are absent.
 **Things to know about the free tier**
 
 - Apps sleep after inactivity; the first visit afterwards takes a moment to wake.
-- The filesystem is ephemeral: the Chroma index is rebuilt when a new PDF set is
-  uploaded or the app restarts. There is no user data to lose.
+- The index is in memory and scoped to the session: it is rebuilt per upload and
+  disappears when the session ends. Visitors never share or overwrite each
+  other's documents (unlike a shared on-disk index).
 - Free Gemini quotas vary by model and project. The Flash-Lite default
   (~500 requests/day) is sized for a public demo; the UI reports quota and API
   errors explicitly.
@@ -190,7 +190,7 @@ ruff check .      # lint
 ```
 
 The suite runs without network access or an API key: embeddings and LLM calls are
-stubbed, while ChromaDB is exercised against a temporary directory. GitHub Actions
+stubbed, while ChromaDB is exercised with a fresh in-memory client. GitHub Actions
 runs both checks on every push.
 
 > On NTFS or network mounts where console scripts lose their executable bit, run
@@ -204,7 +204,7 @@ GetMeContext/
 ├── utils/
 │   ├── config.py              # Typed settings: env → secrets → defaults
 │   ├── pdf_loader.py          # Page-level extraction + metadata normalisation
-│   ├── vector_store.py        # Chunking, embedding, ChromaDB lifecycle
+│   ├── vector_store.py        # Chunking, embedding, session-scoped Chroma index
 │   ├── rag_chain.py           # Condense → retrieve → prompt → stream
 │   └── helpers.py             # Upload signatures, transcripts, summaries
 ├── tests/                     # pytest suite (no API calls)
@@ -216,9 +216,13 @@ GetMeContext/
 
 ## Design decisions
 
-- **One collection, rebuilt on upload.** Simpler than per-file collections and it
-  guarantees retrieval never mixes chunks from a previous document set. The cost
-  (re-embedding) is acceptable for resume-scale demos.
+- **One in-memory collection per index, rebuilt on upload.** Simpler than
+  per-file collections, and it guarantees retrieval never mixes chunks from a
+  previous document set. Each build gets a uniquely named collection inside a
+  `chromadb.EphemeralClient`, so a public deployment cannot have one visitor's
+  documents leak into another's index, and there is no SQLite file to lock or
+  corrupt on mounts and ephemeral filesystems. The old collection is deleted on
+  rebuild or reset; re-embedding is acceptable for resume-scale demos.
 - **Quota-aware model choice.** The default is the highest-quota free model
   (`gemini-3.5-flash-lite`), not the newest one, because a public demo exhausts a
   Flash model's ~20 requests/day almost immediately. Quality upgrades are one
