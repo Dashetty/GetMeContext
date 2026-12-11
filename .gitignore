@@ -52,8 +52,11 @@ Thumbs.db
 # Data
 # The search index is derived from the PDFs and is safe to delete/recreate.
 data/index/
-# Keep the library folder itself: whether the PDFs are committed is the
-# owner's choice (licensing), so *.pdf under data/library is NOT ignored.
+# The PDFs themselves are not committed: they are the owner's documents (an
+# employer handbook, someone else's paper), so committing them would mean
+# redistributing content that is not ours to redistribute. They are loaded from
+# wherever the user points GMC_LIBRARY_DIR.
+data/library/*.pdf
 !data/library/.gitkeep
 
 # Evaluation index cache (derived)
