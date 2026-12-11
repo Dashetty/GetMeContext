@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from utils.config import get_settings
+from getmecontext.config import get_settings
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 

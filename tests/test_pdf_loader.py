@@ -1,7 +1,7 @@
 import pytest
 from langchain_core.documents import Document
 
-from utils.pdf_loader import PDFLoadError, load_pdf
+from getmecontext.pdf import PDFLoadError, load_pdf, page_count, read_page_text
 
 
 class FakePage:
@@ -33,7 +33,7 @@ class FakeReader:
 
 
 def patch_reader(monkeypatch, reader):
-    monkeypatch.setattr("utils.pdf_loader.PdfReader", reader)
+    monkeypatch.setattr("getmecontext.pdf.PdfReader", reader)
 
 
 def test_missing_file_raises_file_not_found(tmp_path):
@@ -90,3 +90,29 @@ def test_documents_have_expected_shape(monkeypatch, tmp_path):
     pages = load_pdf(path)
 
     assert all(isinstance(page, Document) for page in pages)
+
+
+def test_page_count_matches_extracted_pages(monkeypatch, tmp_path):
+    path = tmp_path / "doc.pdf"
+    path.write_bytes(b"%PDF-1.4 fake")
+    patch_reader(monkeypatch, FakeReader([FakePage("a"), FakePage("b"), FakePage("c")]))
+
+    assert page_count(path) == 3
+
+
+def test_read_page_text_is_one_based(monkeypatch, tmp_path):
+    path = tmp_path / "doc.pdf"
+    path.write_bytes(b"%PDF-1.4 fake")
+    patch_reader(monkeypatch, FakeReader([FakePage("first"), FakePage("second")]))
+
+    assert read_page_text(path, 1) == "first"
+    assert read_page_text(path, 2) == "second"
+
+
+def test_read_page_text_rejects_out_of_range(monkeypatch, tmp_path):
+    path = tmp_path / "doc.pdf"
+    path.write_bytes(b"%PDF-1.4 fake")
+    patch_reader(monkeypatch, FakeReader([FakePage("only")]))
+
+    with pytest.raises(PDFLoadError, match="out of range"):
+        read_page_text(path, 5)

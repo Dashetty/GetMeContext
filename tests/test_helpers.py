@@ -1,11 +1,12 @@
 from types import SimpleNamespace
 
-from utils.helpers import (
-    document_summary,
+from getmecontext.errors import (
     explain_api_error,
-    format_transcript,
-    upload_signature,
+    is_model_unavailable_error,
+    is_quota_error,
+    is_retryable_model_error,
 )
+from getmecontext.helpers import document_summary, format_transcript, upload_signature
 
 
 def test_upload_signature_is_order_independent():
@@ -64,10 +65,23 @@ def test_explain_api_error_detects_retired_models():
     message = explain_api_error(RuntimeError("404 model not found"))
 
     assert "gemini-3.5-flash-lite" in message
-    assert "gemini-4-hydrogen" in message
+    assert "cli models" in message
 
 
 def test_explain_api_error_falls_back_to_generic_message():
     message = explain_api_error(ValueError("something unexpected"))
 
     assert "request failed" in message
+
+
+def test_error_classification_is_mutually_exclusive_in_practice():
+    quota = RuntimeError("429 RESOURCE_EXHAUSTED quota")
+    retired = RuntimeError("404 model not found")
+
+    assert is_quota_error(quota) is True
+    assert is_model_unavailable_error(quota) is False
+    assert is_model_unavailable_error(retired) is True
+    assert is_quota_error(retired) is False
+    assert is_retryable_model_error(quota) is True
+    assert is_retryable_model_error(retired) is True
+    assert is_retryable_model_error(ValueError("bad input")) is False

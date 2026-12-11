@@ -1,9 +1,12 @@
 from types import SimpleNamespace
 
+import pytest
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
 
-from utils.rag_chain import (
+from getmecontext.rag import (
+    REFUSAL_MESSAGE,
+    FallbackLLM,
     RAGPipeline,
     build_messages,
     format_context,
@@ -152,3 +155,78 @@ def test_streaming_yields_tokens():
 
     assert len(tokens) == len("streamed answer")
     assert "".join(tokens) == "streamed answer"
+
+
+# ── fallback chain ──────────────────────────────────────────────────
+
+
+class BoomLLM:
+    """Chat model that always fails, with a configurable error message."""
+
+    def __init__(self, message="429 RESOURCE_EXHAUSTED: quota"):
+        self.message = message
+        self.calls = 0
+
+    def invoke(self, messages):
+        self.calls += 1
+        raise RuntimeError(self.message)
+
+    def stream(self, messages):
+        self.calls += 1
+        raise RuntimeError(self.message)
+
+
+class StreamsThenBoomLLM(BoomLLM):
+    """Fails after emitting nothing: the failover case for streaming."""
+
+    def stream(self, messages):
+        self.calls += 1
+        raise RuntimeError(self.message)
+        yield  # pragma: no cover - keeps this a generator
+
+
+def test_fallback_moves_on_when_primary_is_rate_limited():
+    primary = BoomLLM()
+    backup = StubLLM(["from the backup model"])
+    llm = FallbackLLM([primary, backup])
+
+    response = llm.invoke("hello")
+
+    assert response.content == "from the backup model"
+    assert primary.calls == 1
+    assert isinstance(llm.last_error, RuntimeError)
+
+
+def test_fallback_does_not_hide_non_provider_errors():
+    llm = FallbackLLM([BoomLLM("ValueError: bad input"), StubLLM(["unused"])])
+
+    with pytest.raises(RuntimeError, match="bad input"):
+        llm.invoke("hello")
+
+
+def test_fallback_reports_when_every_model_fails():
+    llm = FallbackLLM([BoomLLM(), BoomLLM()])
+
+    with pytest.raises(RuntimeError):
+        llm.invoke("hello")
+
+
+def test_fallback_streams_from_the_next_model():
+    llm = FallbackLLM([StreamsThenBoomLLM(), StubLLM(["fallback answer"])])
+
+    assert "".join(message_text(chunk) for chunk in llm.stream("q")) == "fallback answer"
+
+
+def test_fallback_notifies_the_caller_once():
+    seen = []
+    llm = FallbackLLM([BoomLLM(), StubLLM(["ok"])], on_fallback=lambda exc: seen.append(exc))
+
+    llm.invoke("hello")
+
+    assert len(seen) == 1
+
+
+def test_refusal_message_is_embedded_in_the_system_prompt():
+    messages = build_messages(context="[1] a.pdf — page 1\ntext", question="q")
+
+    assert REFUSAL_MESSAGE in messages[0].content

@@ -1,4 +1,13 @@
-"""GetMeContext — Streamlit frontend for RAG-powered PDF Q&A."""
+"""GetMeContext — Streamlit front end over the shared document library.
+
+The UI is a *reader* of ``getmecontext.library``: documents ingested here (or by
+the CLI, or by ``data/library`` being committed) are the same ones the MCP server
+answers from. There is one library, not one index per browser tab.
+
+Uploading PDFs adds them to the library, so the flow is:
+
+    upload in the UI  →  ask in the UI  →  ask the same question in Claude Desktop
+"""
 
 from __future__ import annotations
 
@@ -9,16 +18,15 @@ from typing import Any, Mapping, Sequence
 
 import streamlit as st
 
-from utils.config import Settings, get_settings
-from utils.helpers import (
+from getmecontext.config import Settings, get_settings
+from getmecontext.errors import PDFLoadError, explain_api_error
+from getmecontext.helpers import (
     document_summary,
-    explain_api_error,
     format_transcript,
     upload_signature,
 )
-from utils.pdf_loader import PDFLoadError, load_pdf
-from utils.rag_chain import RAGPipeline, Source, create_rag_pipeline
-from utils.vector_store import build_vector_store, delete_collection
+from getmecontext.library import Library
+from getmecontext.rag import REFUSAL_MESSAGE, RAGPipeline, Source, build_pipeline, cited_sources
 
 st.set_page_config(
     page_title="GetMeContext — PDF Q&A",
@@ -46,92 +54,83 @@ st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 
 # ──────────────────────────────────────────────
-# Session state
+# Library access
 # ──────────────────────────────────────────────
+@st.cache_resource(show_spinner=False)
+def open_library(library_dir: str, index_dir: str) -> Library:
+    """One Library per process. Cached because opening Chroma is not free."""
+    return Library(library_dir=library_dir, index_dir=index_dir)
+
+
+def library() -> Library:
+    settings = get_settings()
+    return open_library(str(settings.library_dir), str(settings.index_dir))
+
+
 def init_state() -> None:
     defaults: dict[str, Any] = {
         "messages": [],
-        "pipeline": None,
-        "indexed_files": [],
-        "chunk_count": 0,
         "upload_signature": None,
-        "index_error": None,
-        "index_collection_name": None,
+        "ingested_files": [],
+        "ingest_error": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
 
 
-def reset_index(clear_uploads: bool = False) -> None:
-    """Forget the current index and conversation."""
-    delete_collection(st.session_state.index_collection_name)
-    st.session_state.index_collection_name = None
-    st.session_state.pipeline = None
-    st.session_state.indexed_files = []
-    st.session_state.chunk_count = 0
+def forget_uploads() -> None:
+    """Reset the uploader without touching the library or the conversation."""
     st.session_state.upload_signature = None
-    st.session_state.index_error = None
-    st.session_state.messages = []
-    if clear_uploads and "pdf_uploader" in st.session_state:
+    st.session_state.ingested_files = []
+    st.session_state.ingest_error = None
+    if "pdf_uploader" in st.session_state:
         del st.session_state["pdf_uploader"]
 
 
-def reset_app() -> None:
-    """Widget callback: wipe the index, conversation, and uploaded files."""
-    reset_index(clear_uploads=True)
+def reset_conversation() -> None:
+    st.session_state.messages = []
 
 
 # ──────────────────────────────────────────────
-# Indexing
+# Ingestion
 # ──────────────────────────────────────────────
-def index_uploads(
-    files: Sequence[Any], max_upload_mb: int
-) -> tuple[list[dict[str, Any]], int, list[str]]:
-    """Extract, chunk, embed, and index a set of uploaded PDFs.
-
-    Returns ``(summaries, chunk_count, warnings)`` and raises when nothing
-    could be indexed. UI feedback is left to the caller.
-    """
-    documents = []
-    summaries: list[dict[str, Any]] = []
-    errors: list[str] = []
+def ingest_uploads(files: Sequence[Any], max_upload_mb: int) -> tuple[list[dict], list[str]]:
+    """Add uploaded PDFs to the library. Returns ``(summaries, warnings)``."""
+    store = library()
+    summaries: list[dict[str, int | str]] = []
+    warnings: list[str] = []
 
     with tempfile.TemporaryDirectory() as temp_dir:
         for position, uploaded in enumerate(files):
             safe_name = Path(uploaded.name).name or f"document-{position + 1}.pdf"
             size_mb = getattr(uploaded, "size", 0) / (1024 * 1024)
             if size_mb > max_upload_mb:
-                errors.append(f"{safe_name} is larger than {max_upload_mb} MB — skipped.")
+                warnings.append(f"{safe_name} is larger than {max_upload_mb} MB — skipped.")
                 continue
 
             path = Path(temp_dir) / f"{position}-{safe_name}"
             path.write_bytes(uploaded.getvalue())
             try:
-                pages = load_pdf(path, display_name=safe_name)
+                info, changed = store.ingest_file(path, name=safe_name)
             except (PDFLoadError, OSError) as exc:
-                errors.append(str(exc))
+                warnings.append(str(exc))
                 continue
+            summaries.append(
+                {
+                    "name": info.name,
+                    "pages": info.pages,
+                    "chunks": info.chunks,
+                    "changed": changed,
+                }
+            )
 
-            documents.extend(pages)
-            summaries.append({"name": safe_name, "pages": len(pages)})
-
-    if not documents:
-        detail = " ".join(errors)
+    if not summaries:
+        detail = " ".join(warnings)
         raise PDFLoadError(
-            "None of the uploaded files could be read." + (f" {detail}" if detail else "")
+            "None of the uploaded files could be indexed." + (f" {detail}" if detail else "")
         )
-
-    vector_store, chunks, collection_name = build_vector_store(
-        documents, replace_collection=st.session_state.index_collection_name
-    )
-    st.session_state.pipeline = create_rag_pipeline(vector_store)
-    st.session_state.index_collection_name = collection_name
-    st.session_state.indexed_files = summaries
-    st.session_state.chunk_count = len(chunks)
-    st.session_state.messages = []
-
-    return summaries, len(chunks), errors
+    return summaries, warnings
 
 
 # ──────────────────────────────────────────────
@@ -194,8 +193,13 @@ def answer_question(question: str, pipeline: RAGPipeline) -> None:
                 raise ValueError("The model returned an empty answer.")
 
             placeholder.markdown(answer)
-            render_sources(prepared.sources)
-            sources = [asdict(source) for source in prepared.sources]
+            # Only the chunks the answer actually cited, so the citation panel
+            # is a claim the reader can check rather than top-k spray.
+            used = cited_sources(answer, prepared.sources)
+            render_sources(used)
+            if not used and answer != REFUSAL_MESSAGE:
+                st.caption("The model answered without citing a source.")
+            sources = [asdict(source) for source in used]
         except Exception as exc:  # noqa: BLE001 - show a friendly failure in the UI
             answer = explain_api_error(exc)
             placeholder.error(answer)
@@ -213,7 +217,7 @@ def answer_question(question: str, pipeline: RAGPipeline) -> None:
 def render_sidebar(settings: Settings) -> None:
     with st.sidebar:
         st.markdown("### GetMeContext")
-        st.caption("RAG-powered PDF Q&A")
+        st.caption("Grounded PDF Q&A over one shared library")
 
         if settings.has_api_key:
             st.success("Google API key configured", icon="✅")
@@ -222,22 +226,36 @@ def render_sidebar(settings: Settings) -> None:
 
         st.divider()
 
-        if st.session_state.indexed_files:
+        store = library()
+        documents = store.documents()
+        if documents:
             st.markdown("**Indexed documents**")
-            for item in st.session_state.indexed_files:
-                pages = item["pages"]
-                noun = "page" if pages == 1 else "pages"
-                st.markdown(f"- 📄 {item['name']} · {pages} {noun}")
+            for info in documents:
+                noun = "page" if info.pages == 1 else "pages"
+                st.markdown(f"- 📄 {info.name} · {info.pages} {noun}")
 
             left, right = st.columns(2)
-            left.metric("Pages", sum(f["pages"] for f in st.session_state.indexed_files))
-            right.metric("Chunks", st.session_state.chunk_count)
+            left.metric("Pages", sum(d.pages for d in documents))
+            right.metric("Chunks", sum(d.chunks for d in documents))
 
-            st.button("Reset app", on_click=reset_app, use_container_width=True)
+            if st.button("Refresh library", use_container_width=True):
+                st.cache_resource.clear()
+                st.rerun()
+
+            with st.expander("Danger zone"):
+                confirm = st.checkbox("I want to delete every indexed PDF")
+                if st.button("Clear library", disabled=not confirm, use_container_width=True):
+                    store.clear()
+                    st.cache_resource.clear()
+                    forget_uploads()
+                    reset_conversation()
+                    st.rerun()
         else:
             st.caption("No documents indexed yet.")
+            st.code("python -m getmecontext.cli ingest data/library", language="bash")
 
         if st.session_state.messages:
+            st.divider()
             st.download_button(
                 "Download conversation",
                 data=format_transcript(st.session_state.messages),
@@ -245,13 +263,16 @@ def render_sidebar(settings: Settings) -> None:
                 mime="text/markdown",
                 use_container_width=True,
             )
+            st.button("Clear conversation", on_click=reset_conversation, use_container_width=True)
 
         st.divider()
         st.caption(f"LLM: `{settings.llm_model}`")
+        if len(settings.llm_candidates) > 1:
+            st.caption("Fallbacks: " + ", ".join(f"`{m}`" for m in settings.llm_candidates[1:]))
         st.caption(f"Embeddings: `{settings.embedding_model}`")
         st.caption(
-            "Uploaded PDFs are deleted after indexing; the searchable text index "
-            "is kept in memory for this session only."
+            "Documents live in the project's `data/library` folder and are shared with "
+            "the MCP server. The search index in `data/index` is derived from them."
         )
 
 
@@ -271,12 +292,12 @@ def render_missing_key() -> None:
 
 
 def render_empty_state() -> None:
-    st.info("Upload one or more PDFs to get started.")
+    st.info("Upload PDFs below, or ingest a folder with the CLI, to get started.")
     col1, col2, col3 = st.columns(3)
     with col1:
         st.markdown(
-            '<div class="gmc-step"><h4>1 · Upload</h4>'
-            "<p>One or many PDFs, up to 50 MB each.</p></div>",
+            '<div class="gmc-step"><h4>1 · Add</h4>'
+            "<p>Upload here or run the <code>ingest</code> CLI.</p></div>",
             unsafe_allow_html=True,
         )
     with col2:
@@ -291,6 +312,45 @@ def render_empty_state() -> None:
             "<p>Grounded answers with page-level citations.</p></div>",
             unsafe_allow_html=True,
         )
+
+
+def handle_uploads(uploaded_files: Sequence[Any], settings: Settings) -> bool:
+    """Ingest new uploads once. Returns ``True`` when the page should stop."""
+    if not uploaded_files:
+        return False
+
+    signature = upload_signature(uploaded_files)
+    if signature != st.session_state.upload_signature:
+        try:
+            with st.spinner("Indexing documents… this can take a moment"):
+                summaries, warnings = ingest_uploads(uploaded_files, settings.max_upload_mb)
+        except Exception as exc:  # noqa: BLE001 - surface any ingestion failure
+            message = str(exc) if isinstance(exc, PDFLoadError) else explain_api_error(exc)
+            st.session_state.upload_signature = signature
+            st.session_state.ingest_error = message
+            st.error(f"Could not index the uploads: {message}")
+            return True
+        st.session_state.upload_signature = signature
+        st.session_state.ingest_error = None
+        st.session_state.ingested_files = summaries
+        st.cache_resource.clear()
+        for warning in warnings:
+            st.warning(warning)
+
+    if st.session_state.ingest_error:
+        st.error(f"Could not index the uploads: {st.session_state.ingest_error}")
+        return True
+
+    summaries = st.session_state.ingested_files
+    if summaries:
+        added = sum(1 for item in summaries if item.get("changed"))
+        unchanged = len(summaries) - added
+        message = f"Indexed {document_summary(summaries)}"
+        if unchanged:
+            message += f" · {unchanged} already up to date"
+        st.success(message)
+
+    return False
 
 
 def main() -> None:
@@ -310,7 +370,7 @@ def main() -> None:
         st.stop()
 
     uploaded_files = st.file_uploader(
-        "Upload PDFs",
+        "Add PDFs to the library",
         type=["pdf"],
         accept_multiple_files=True,
         key="pdf_uploader",
@@ -321,42 +381,12 @@ def main() -> None:
         "avoid uploading confidential documents."
     )
 
-    if not uploaded_files:
-        if st.session_state.upload_signature is not None or st.session_state.index_error:
-            reset_index()
-        render_empty_state()
+    if handle_uploads(uploaded_files, settings):
         return
 
-    signature = upload_signature(uploaded_files)
-    if signature != st.session_state.upload_signature:
-        try:
-            with st.spinner("Indexing documents… this can take a moment"):
-                summaries, chunk_count, warnings = index_uploads(
-                    uploaded_files, settings.max_upload_mb
-                )
-        except Exception as exc:  # noqa: BLE001 - surface any ingestion failure
-            message = str(exc) if isinstance(exc, PDFLoadError) else explain_api_error(exc)
-            reset_index()
-            st.session_state.upload_signature = signature
-            st.session_state.index_error = message
-            st.error(f"Could not index the uploads: {message}")
-            if st.button("Retry indexing"):
-                reset_index()
-                st.rerun()
-            return
-
-        st.session_state.upload_signature = signature
-        st.session_state.index_error = None
-        for warning in warnings:
-            st.warning(warning)
-        st.success(
-            f"Indexed {document_summary(summaries)} into {chunk_count} searchable chunks."
-        )
-    elif st.session_state.index_error:
-        st.error(f"Could not index the uploads: {st.session_state.index_error}")
-        if st.button("Retry indexing"):
-            reset_index()
-            st.rerun()
+    store = library()
+    if store.count_chunks() == 0:
+        render_empty_state()
         return
 
     st.divider()
@@ -364,7 +394,7 @@ def main() -> None:
 
     question = st.chat_input("Ask something about your documents…")
     if question:
-        answer_question(question, st.session_state.pipeline)
+        answer_question(question, build_pipeline(store.retriever(), settings))
 
 
 main()

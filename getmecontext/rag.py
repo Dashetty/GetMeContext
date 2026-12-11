@@ -1,32 +1,58 @@
-"""Retrieval-Augmented Generation pipeline.
+"""Retrieval-Augmented Generation with page-level citations.
 
-Combines ChromaDB retrieval with Gemini generation:
+Pipeline:
 
-1. Condense follow-up questions into standalone search queries (chat memory).
+1. Condense a follow-up question into a standalone search query (chat memory).
 2. Retrieve the top-k most similar chunks.
-3. Build a prompt with numbered sources so answers can cite them.
-4. Stream the answer back to the UI.
+3. Number them so the answer can cite deterministically.
+4. Stream a grounded answer, refusing when the sources do not contain it.
+
+``FallbackLLM`` wraps the Gemini candidates from configuration and fails over on
+quota (429) or retired-model (404) errors, which is the failure a free-tier demo
+actually hits.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Any, Iterable, Iterator, List, Mapping, Sequence, Tuple
+from typing import Any, Callable, Iterable, Iterator, List, Mapping, Sequence, Tuple
 
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from utils.config import Settings, get_settings
+from getmecontext.config import Settings, get_settings
+from getmecontext.errors import is_retryable_model_error
 
-SYSTEM_PROMPT = """You are GetMeContext, a careful document analyst. Answer questions \
+__all__ = [
+    "REFUSAL_MESSAGE",
+    "SYSTEM_PROMPT",
+    "FallbackLLM",
+    "RAGPipeline",
+    "PreparedAnswer",
+    "Source",
+    "build_messages",
+    "cited_indexes",
+    "cited_sources",
+    "build_pipeline",
+    "format_context",
+    "get_llm",
+    "message_text",
+    "to_chat_messages",
+]
+
+#: The exact sentence the model must return when the sources cannot answer.
+REFUSAL_MESSAGE = "The answer is not available in the uploaded document."
+
+SYSTEM_PROMPT = f"""You are GetMeContext, a careful document analyst. Answer questions \
 using ONLY the numbered sources provided.
 
 Rules:
 - Use only the sources. Never use outside knowledge or make assumptions.
 - Cite the sources you rely on with bracketed numbers, e.g. [1] or [2][3].
 - If the answer is not in the sources, reply exactly:
-  "The answer is not available in the uploaded document."
+  "{REFUSAL_MESSAGE}"
 - Be concise but complete. Use bullet points for lists and steps.
 - Use the conversation history only to understand follow-up questions; \
 never treat it as a source of facts."""
@@ -64,16 +90,6 @@ class PreparedAnswer:
 
     messages: List[BaseMessage]
     sources: List[Source]
-
-
-def get_llm(settings: Settings | None = None) -> ChatGoogleGenerativeAI:
-    """Initialise the Gemini chat model."""
-    settings = settings or get_settings()
-    return ChatGoogleGenerativeAI(
-        model=settings.llm_model,
-        temperature=settings.temperature,
-        max_retries=3,
-    )
 
 
 def message_text(message: Any) -> str:
@@ -126,6 +142,22 @@ def to_chat_messages(
     return messages
 
 
+def cited_indexes(answer: str) -> set[int]:
+    """Citation numbers the answer actually used, e.g. ``{"1", "2"}`` for [1][2]."""
+    return {int(match) for match in re.findall(r"\[(\d+)\]", answer or "")}
+
+
+def cited_sources(answer: str, sources: Sequence[Source]) -> List[Source]:
+    """Keep only the sources the answer cited, in prompt order.
+
+    Retrieval returns top-k chunks; the answer usually relies on a subset.
+    Reporting only the cited ones makes the citation claim verifiable instead
+    of decorative. Returns an empty list when the answer cites nothing.
+    """
+    used = cited_indexes(answer)
+    return [source for source in sources if source.index in used]
+
+
 def format_context(documents: Iterable[Document]) -> Tuple[str, List[Source]]:
     """Build the numbered context block and the matching citation list."""
     blocks: List[str] = []
@@ -156,10 +188,79 @@ def build_messages(
     return [
         SystemMessage(content=SYSTEM_PROMPT),
         *to_chat_messages(history, window),
-        HumanMessage(
-            content=ANSWER_TEMPLATE.format(context=context, question=question)
-        ),
+        HumanMessage(content=ANSWER_TEMPLATE.format(context=context, question=question)),
     ]
+
+
+class FallbackLLM:
+    """Chat model that fails over across a list of Gemini models.
+
+    Only retryable provider errors (quota, retired model) move to the next
+    candidate; anything else is raised immediately so genuine bugs stay visible.
+
+    For ``stream``, failover happens on the *first* chunk, because a stream that
+    has already emitted tokens cannot be replayed without duplicating text.
+    """
+
+    def __init__(
+        self,
+        candidates: Sequence[Any],
+        on_fallback: Callable[[Any, Exception], None] | None = None,
+    ) -> None:
+        if not candidates:
+            raise ValueError("At least one chat model is required.")
+        self._candidates = list(candidates)
+        self._on_fallback = on_fallback
+        self.last_error: Exception | None = None
+
+    @property
+    def candidates(self) -> list[Any]:
+        return list(self._candidates)
+
+    def _next(self, exc: Exception) -> None:
+        self.last_error = exc
+        if self._on_fallback is not None:
+            self._on_fallback(exc)
+
+    def invoke(self, messages: Any) -> Any:
+        for position, model in enumerate(self._candidates):
+            try:
+                return model.invoke(messages)
+            except Exception as exc:  # noqa: BLE001 - classified below
+                if not is_retryable_model_error(exc) or position == len(self._candidates) - 1:
+                    raise
+                self._next(exc)
+        raise self.last_error or RuntimeError("No chat model produced a response.")
+
+    def stream(self, messages: Any) -> Iterator[Any]:
+        for position, model in enumerate(self._candidates):
+            try:
+                iterator = model.stream(messages)
+                first = next(iterator)
+            except StopIteration:
+                return
+            except Exception as exc:  # noqa: BLE001 - classified below
+                if not is_retryable_model_error(exc) or position == len(self._candidates) - 1:
+                    raise
+                self._next(exc)
+                continue
+            yield first
+            yield from iterator
+            return
+
+
+def get_llm(settings: Settings | None = None) -> FallbackLLM:
+    """Build the chat model, primary first, with configured fallbacks behind it."""
+    settings = settings or get_settings()
+    candidates = []
+    for model in settings.llm_candidates:
+        kwargs: dict[str, Any] = {"model": model, "max_retries": 1}
+        # Omitted unless explicitly configured: current Flash-Lite models use
+        # fixed sampling and warn when a temperature is supplied.
+        if settings.temperature is not None:
+            kwargs["temperature"] = settings.temperature
+        candidates.append(ChatGoogleGenerativeAI(**kwargs))
+    return FallbackLLM(candidates)
 
 
 class RAGPipeline:
@@ -216,20 +317,14 @@ class RAGPipeline:
     def answer(
         self, question: str, history: Sequence[Mapping[str, Any]] = ()
     ) -> Tuple[str, List[Source]]:
-        """Non-streaming convenience method used by tests and scripts."""
+        """Non-streaming convenience method used by tools, scripts, and tests."""
         prepared = self.prepare(question, history)
         return "".join(self.stream(prepared)), prepared.sources
 
 
-def create_rag_pipeline(
-    vector_store: Any, settings: Settings | None = None
-) -> RAGPipeline:
-    """Wire a Chroma vector store into a ready-to-use RAG pipeline."""
+def build_pipeline(retriever: Any, settings: Settings | None = None) -> RAGPipeline:
+    """Wire a retriever into a ready-to-use RAG pipeline."""
     settings = settings or get_settings()
-    retriever = vector_store.as_retriever(
-        search_type="similarity",
-        search_kwargs={"k": settings.top_k},
-    )
     return RAGPipeline(
         retriever=retriever,
         llm=get_llm(settings),
