@@ -1,0 +1,102 @@
+{
+  "description": "Golden set for the real library in data/library: an HR handbook, the RAG paper, and RFC 8259. Page numbers were verified against the PDFs before being written here.",
+  "corpus": null,
+  "top_k": 5,
+  "questions": [
+    {
+      "id": "probation-months",
+      "question": "What is the minimum probation period for a new employee?",
+      "answerable": true,
+      "expect": { "document": "Employee-Handbook.pdf", "page": 17, "fact": "six months" }
+    },
+    {
+      "id": "working-hours",
+      "question": "What is the minimum number of working hours per day?",
+      "answerable": true,
+      "expect": { "document": "Employee-Handbook.pdf", "page": 23, "fact": "eight hours" }
+    },
+    {
+      "id": "privilege-leave",
+      "question": "How many privilege leave days are granted per year?",
+      "answerable": true,
+      "expect": { "document": "Employee-Handbook.pdf", "page": 24, "fact": "15 days" }
+    },
+    {
+      "id": "sick-leave",
+      "question": "How many sick or medical leave days are allowed per year?",
+      "answerable": true,
+      "expect": { "document": "Employee-Handbook.pdf", "page": 24, "fact": "09 days" }
+    },
+    {
+      "id": "public-holidays",
+      "question": "How many paid public holidays are there?",
+      "answerable": true,
+      "expect": { "document": "Employee-Handbook.pdf", "page": 24, "fact": "9 paid" }
+    },
+    {
+      "id": "rag-title",
+      "question": "What is the title of this paper?",
+      "answerable": true,
+      "expect": {
+        "document": "researchpaper.pdf",
+        "page": 1,
+        "fact": "Retrieval-Augmented Generation"
+      }
+    },
+    {
+      "id": "rag-memory",
+      "question": "Which two kinds of memory do RAG models combine?",
+      "answerable": true,
+      "expect": {
+        "document": "researchpaper.pdf",
+        "page": 1,
+        "fact": "non-parametric memory"
+      }
+    },
+    {
+      "id": "rag-datasets",
+      "question": "Which open-domain QA datasets are used for evaluation?",
+      "answerable": true,
+      "expect": { "document": "researchpaper.pdf", "page": 4, "fact": "TriviaQA" }
+    },
+    {
+      "id": "json-encoding",
+      "question": "Which character encoding must JSON text use?",
+      "answerable": true,
+      "expect": { "document": "techspec.pdf", "page": 12, "fact": "UTF-8" }
+    },
+    {
+      "id": "json-object",
+      "question": "How is a JSON object defined?",
+      "answerable": true,
+      "expect": { "document": "techspec.pdf", "page": 4, "fact": "unordered collection" }
+    },
+    {
+      "id": "json-numbers",
+      "question": "What double-precision format do JSON numbers typically follow?",
+      "answerable": true,
+      "expect": { "document": "techspec.pdf", "page": 10, "fact": "binary64" }
+    },
+    {
+      "id": "json-surrogate",
+      "question": "How is a character outside the Basic Multilingual Plane escaped?",
+      "answerable": true,
+      "expect": { "document": "techspec.pdf", "page": 11, "fact": "surrogate pair" }
+    },
+    {
+      "id": "absent-ticker",
+      "question": "What is the stock ticker symbol of CAM Industrial Services?",
+      "answerable": false
+    },
+    {
+      "id": "absent-ceo",
+      "question": "Who is the chief executive officer of CAM Industrial Services?",
+      "answerable": false
+    },
+    {
+      "id": "absent-citations",
+      "question": "How many times has the RAG paper been cited by other researchers?",
+      "answerable": false
+    }
+  ]
+}

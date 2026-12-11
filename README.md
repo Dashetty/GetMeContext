@@ -236,7 +236,8 @@ GetMeContext/
 │   └── helpers.py              # Upload signatures, transcripts, summaries
 ├── tests/                      # pytest suite (offline: no API key needed)
 ├── eval/                       # Golden-set evaluation harness
-│   ├── golden.json             # 24 questions + the page that answers each
+│   ├── golden.json             # 19 questions over generated fixtures (CI)
+│   ├── golden-library.json     # 15 questions over the real library
 │   ├── corpus/                 # Generated PDF fixtures (build_corpus.py)
 │   ├── metrics.py              # recall@k, MRR, citation validity, percentiles
 │   └── runner.py               # python -m eval.runner
@@ -247,40 +248,54 @@ GetMeContext/
 
 ## Evaluation
 
-Every claim below is produced by `python -m eval.runner`, not asserted in prose.
-Two generated 8-page documents, 19 answerable questions, 5 unanswerable ones:
+Claims below come from `python -m eval.runner`, not from prose. Both corpora are
+committed, so every number can be reproduced.
 
-| Metric | `hash` (CI smoke) | `local` (ONNX MiniLM) | `gemini` (production) |
-|--------|------------------|----------------------|-----------------------|
-| retrieval `recall@5` | 68.4% | 100% | **100%** |
-| retrieval `MRR` | 0.487 | 1.000 | **1.000** |
-| `refusal_accuracy` | — | — | **100%** |
-| `fact_recall` | — | — | **100%** |
-| `cited_expected_page` | — | — | **100%** |
-| latency p50 / p95 | — | — | **1.83s / 4.45s** |
+**Real library** (83 pages: an HR handbook, the RAG paper, RFC 8259):
+
+| Metric | Value |
+|--------|-------|
+| retrieval `recall@5` | 100% (12/12) |
+| retrieval `MRR` | 0.917 |
+| retrieval `hit@1` | 83.3% |
+| `refusal_accuracy` | **100%** (12 answered, 3 correctly refused) |
+| `fact_recall` | 100% |
+| `cited_expected_page` | **100%** |
+| latency p50 / p95 | **1.64s / 1.96s** |
 
 ```bash
-python -m eval.runner                       # retrieval only, no API key, no cost
-python -m eval.runner --embedder gemini --live   # + answers (spends quota)
+python -m eval.runner --golden eval/golden-library.json \
+    --library-dir data/library --embedder gemini --live
 ```
+
+**Synthetic fixtures** (16 pages, used by CI so it needs no key and no network):
+
+| Metric | `hash` (CI smoke) | `local` (ONNX MiniLM) | `gemini` |
+|--------|------------------|----------------------|----------|
+| `recall@5` | 68.4% | 100% | 100% |
+| `MRR` | 0.487 | 1.000 | 1.000 |
+| `refusal_accuracy` | — | — | 100% |
 
 Three things worth being precise about:
 
 - **`refusal_accuracy` is two-sided.** A system that refuses everything would
   score 100% on refusals alone, so a refusal only counts as correct on an
   unanswerable question, and a wrong refusal on an answerable one is a failure.
-- **The 100%s are a ceiling, not a benchmark.** The facts are stated verbatim in
-  a 16-page synthetic corpus. What these numbers prove is that the wiring is
-  correct and has not regressed. The `hash` column is there to show the metric
-  can fail — a harness that only ever prints 100% measures nothing.
-- **The harness found its own bug.** The first live run reported 89%
-  `fact_recall`; both "misses" were correct answers (`24-hour block` compared
-  against the fact `24 hour block`). The matcher now folds hyphenation, and a
-  test pins it. Details in [`eval/README.md`](eval/README.md).
+  The three absent facts (stock ticker, CEO name, citation count) are verified
+  absent from the corpus before being used.
+- **The weak-embedder column is deliberate.** A harness that can only print
+  100% measures nothing, so `hash` shows the same metric failing. MRR 0.917 on
+  the real corpus is the non-trivial number.
+- **The harness found two of its own bugs.** First a false `fact_recall` of 89%
+  (`24-hour block` vs the fact `24 hour block`) — the model was right, the
+  substring match was wrong. Then, on the real library, a 429 revealed that the
+  free tier meters embeddings **per text**, so ingesting 236 chunks needs ~3
+  quota windows; the embedder now honours the API's `retryDelay` instead of
+  failing. Details in [`eval/README.md`](eval/README.md).
 
-Golden expectations are verified against the corpus itself:
+Golden expectations are checked against the documents themselves:
 `test_golden_expectations_point_at_real_pages` re-reads each expected page and
-fails the build if the fact is not there.
+fails the build if the fact is not on it.
 
 ## Tests
 
@@ -304,13 +319,15 @@ The suite is fully offline:
 ## Limitations & roadmap
 
 - **No OCR.** Scanned/image-only PDFs are rejected with a clear message.
-- **Similarity-only retrieval.** No reranker or MMR yet; fine for hundreds of
-  chunks, weak past a few thousand.
-- **The eval corpus is small and synthetic.** The metrics would be more
-  convincing on a hundred real pages with paraphrased questions; the harness
-  supports it (`eval/golden.json`), it just needs a corpus worth measuring.
-  Refusal accuracy on adversarial, plausible-but-absent questions is the number
-  most likely to move first.
+- **Similarity-only retrieval.** No reranker or MMR yet; fine for a few hundred
+  chunks, weak past a few thousand. `hit@1` of 83% on the real corpus is where a
+  reranker would earn its place.
+- **Ingestion is rate-limit bound.** The free embedding tier meters ~100 texts
+  per minute, so a 250-chunk library takes a couple of minutes of paced retries.
+  It completes unattended, but it is not instant.
+- **The golden set is small.** 15 questions over 83 pages proves the pipeline
+  and catches regressions; it is not a benchmark. Refusal accuracy against
+  plausible-but-absent questions is the number most likely to move first.
 - **No auth on the HTTP transport.** Keep `GMC_MCP_TRANSPORT=stdio` unless you
   put something in front of it.
 - The Streamlit Cloud deployment shares one library across visitors; the index

@@ -4,15 +4,21 @@ Claims about retrieval quality and refusal behaviour are only worth what you can
 measure. This directory turns the README's assertions into numbers.
 
 ```
-eval/
-  golden.json          questions + the page that actually answers each one
+ eval/
+  golden.json          questions over the generated fixtures (CI)
+  golden-library.json  questions over the real library in data/library
   metrics.py           pure functions: recall@k, MRR, citation validity, percentiles
-  runner.py            builds a throwaway index, runs both suites, prints/seeds a report
-  report.json          the last production-embedder run (evidence, not input)
+  runner.py            builds an index, runs both suites, prints/seeds a report
+  report.json          last fixture run (evidence, not input)
+  report-library.json  last real-library run
   corpus/
     build_corpus.py    generates the fixtures (fake documents, no third-party text)
     *.pdf              the generated fixtures, committed so runs are reproducible
 ```
+
+Two corpora, because they answer different questions. The generated fixtures run
+in CI with no key, no network, and no quota. The real library (`data/library`)
+is what produces numbers worth quoting.
 
 ## Two suites
 
@@ -37,17 +43,22 @@ an unanswerable question, and a non-refusal as correct on an answerable one.
 ## Running it
 
 ```bash
-# retrieval only, no API key, no cost
+# retrieval only, no API key, no cost (fixtures)
 python -m eval.runner --embedder local
 
-# production numbers (spends embedding + generation quota)
-python -m eval.runner --embedder gemini --live
+# production numbers on the real library (spends embedding + generation quota)
+python -m eval.runner --golden eval/golden-library.json \
+    --library-dir data/library --embedder gemini --live
 
 # fail the build if quality regresses
 python -m eval.runner --embedder local --min-recall 0.9
 ```
 
-`--json` prints the report, `--json-out eval/report.json` writes it.
+`--json` prints the report, `--json-out PATH` writes it.
+
+The index is cached per embedder under `.cache/eval/<embedder>` and ingestion is
+content-addressed, so a second run makes **zero** embedding calls. Pass
+`--fresh` to discard it. Evaluation never touches `data/index`.
 
 ### Embedders
 
@@ -85,3 +96,18 @@ The model was right; the substring comparison was wrong. `normalise_text()` now
 folds hyphenation and punctuation before comparing, and
 `test_fact_present_tolerates_hyphenation` pins the behaviour. Worth remembering
 when a metric disagrees with reality: check the metric first.
+
+## Rate limits, measured rather than guessed
+
+Ingesting the real 236-chunk library failed with `429 RESOURCE_EXHAUSTED`. The
+message was specific: `embed_content_free_tier_requests, limit: 100`. The trap is
+that the batch size is also 100, which makes the limit *look* like requests when
+it is actually **texts per minute** — so 100 chunks succeeded and the 101st
+failed, which is exactly the point where the first three-file ingest died.
+
+`GeminiEmbeddings` now parses the `retryDelay` the API returns (both the
+structured and the prose form), waits, and retries up to four times; a 400 is
+not retried, because waiting cannot fix it. On the real library the run logs two
+waits (3s, then 60s) and then completes. The behaviour is pinned by
+`tests/test_embeddings.py` with an injected sleeper, so the tests do not actually
+sleep.

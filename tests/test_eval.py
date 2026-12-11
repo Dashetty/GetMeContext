@@ -174,7 +174,7 @@ def test_retrieval_suite_runs_on_real_pdfs(tmp_path):
     the ``local`` and ``gemini`` embedders, not this one.
     """
     golden = load_golden(GOLDEN)
-    library = build_library(golden, HashEmbeddings(), tmp_path)
+    library, _names = build_library(golden, HashEmbeddings(), tmp_path)
 
     assert library.count_chunks() > 0
     documents = {document.name: document for document in library.documents()}
@@ -192,7 +192,7 @@ def test_retrieval_suite_runs_on_real_pdfs(tmp_path):
 def test_golden_expectations_point_at_real_pages(tmp_path):
     """Every expected page must exist, or the golden set is lying."""
     golden = load_golden(GOLDEN)
-    library = build_library(golden, HashEmbeddings(), tmp_path)
+    library, _names = build_library(golden, HashEmbeddings(), tmp_path)
     for item in golden["questions"]:
         expect = item.get("expect")
         if not expect:

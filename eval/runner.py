@@ -28,8 +28,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Iterable
@@ -51,6 +51,7 @@ from getmecontext.rag import REFUSAL_MESSAGE, build_pipeline
 HERE = Path(__file__).resolve().parent
 DEFAULT_GOLDEN = HERE / "golden.json"
 DEFAULT_REPORT = HERE / "report.json"
+DEFAULT_CACHE = HERE.parent / ".cache" / "eval"
 
 
 # ── embedders ────────────────────────────────────────────────────────
@@ -109,26 +110,34 @@ def load_golden(path: Path) -> dict[str, Any]:
 
 
 def build_library(
-    golden: dict[str, Any], embeddings: Embeddings, workdir: Path
-) -> Library:
-    """Index the golden corpus into a throwaway index.
+    golden: dict[str, Any],
+    embeddings: Embeddings,
+    workdir: Path,
+    source_dir: Path | None = None,
+) -> tuple[Library, list[str]]:
+    """Index a corpus into a throwaway index and return ``(library, names)``.
 
-    A temp index keeps evaluation out of the user's real library — running the
-    harness must never mutate what they are working with.
+    Defaults to the committed fixtures. Pass ``source_dir`` to evaluate a real
+    library instead — the documents are copied into a temp directory, so
+    running the harness never mutates what the user is working with.
     """
-    corpus_dir = HERE / "corpus"
+    corpus_dir = Path(source_dir) if source_dir is not None else HERE / "corpus"
+    names = golden.get("corpus") or [path.name for path in sorted(corpus_dir.glob("*.pdf"))]
+    if not names:
+        raise FileNotFoundError(f"no PDFs found in {corpus_dir}")
+
     library = Library(
         embeddings=embeddings,
         library_dir=workdir / "library",
         index_dir=workdir / "index",
         collection_name="gmc_eval",
     )
-    for name in golden["corpus"]:
+    for name in names:
         source = corpus_dir / name
         if not source.is_file():
             raise FileNotFoundError(f"corpus fixture missing: {source}")
         library.ingest_file(source)
-    return library
+    return library, names
 
 
 def run_retrieval(library: Library, golden: dict[str, Any], k: int) -> list[RetrievalRow]:
@@ -185,7 +194,7 @@ def run_answers(
 
 # ── reporting ────────────────────────────────────────────────────────
 def render(
-    golden: dict[str, Any],
+    corpus: list[str],
     embedder: str,
     k: int,
     retrieval: dict[str, Any],
@@ -193,7 +202,7 @@ def render(
     rows: list[AnswerRow] | None = None,
 ) -> str:
     lines = [
-        f"corpus      {', '.join(golden['corpus'])}",
+        f"corpus      {', '.join(corpus)}",
         f"embedder    {embedder}    top_k {k}",
         "",
         "RETRIEVAL",
@@ -243,12 +252,27 @@ def main(argv: Iterable[str] | None = None) -> int:
     )
     parser.add_argument("--embedder", choices=["local", "gemini", "hash"], default="local")
     parser.add_argument("--golden", type=Path, default=DEFAULT_GOLDEN)
+    parser.add_argument(
+        "--library-dir",
+        type=Path,
+        default=None,
+        help="evaluate the PDFs in this directory instead of the fixtures",
+    )
     parser.add_argument("--k", type=int, default=None, help="top-k (default: golden file)")
     parser.add_argument("--live", action="store_true", help="also run the answer suite")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument("--json-out", type=Path, default=None, help="write report JSON here")
     parser.add_argument("--min-recall", type=float, default=0.0)
     parser.add_argument("--min-refusal", type=float, default=0.0)
+    parser.add_argument(
+        "--index-cache",
+        type=Path,
+        default=None,
+        help="reuse a persistent index across runs (default: .cache/eval/<embedder>)",
+    )
+    parser.add_argument(
+        "--fresh", action="store_true", help="discard the cached index and re-embed"
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     golden = load_golden(args.golden)
@@ -260,18 +284,29 @@ def main(argv: Iterable[str] | None = None) -> int:
         return 2
 
     embeddings = make_embeddings(args.embedder, settings)
-    with tempfile.TemporaryDirectory(prefix="gmc-eval-") as tmp:
-        library = build_library(golden, embeddings, Path(tmp))
-        retrieval_rows = run_retrieval(library, golden, k)
-        retrieval = summarize_retrieval(retrieval_rows, k)
 
-        answer_rows = run_answers(library, golden, k, settings) if args.live else None
-        answers = summarize_answers(answer_rows) if answer_rows else None
+    # A stable index per embedder keeps repeat runs free: ingestion is
+    # content-addressed, so unchanged documents cause no embedding calls. It is
+    # deliberately outside data/index so evaluation never touches the real
+    # library.
+    cache_dir = args.index_cache or DEFAULT_CACHE / args.embedder
+    if args.fresh and cache_dir.exists():
+        shutil.rmtree(cache_dir, ignore_errors=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    library, names = build_library(
+        golden, embeddings, cache_dir, source_dir=args.library_dir
+    )
+    retrieval_rows = run_retrieval(library, golden, k)
+    retrieval = summarize_retrieval(retrieval_rows, k)
+
+    answer_rows = run_answers(library, golden, k, settings) if args.live else None
+    answers = summarize_answers(answer_rows) if answer_rows else None
 
     report = {
         "embedder": args.embedder,
         "k": k,
-        "corpus": golden["corpus"],
+        "corpus": names,
         "retrieval": retrieval,
         "answers": answers,
     }
@@ -279,7 +314,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     if args.json:
         print(json.dumps(report, indent=2))
     else:
-        print(render(golden, args.embedder, k, retrieval, answers, answer_rows))
+        print(render(names, args.embedder, k, retrieval, answers, answer_rows))
 
     if args.json_out:
         args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

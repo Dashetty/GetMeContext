@@ -55,3 +55,6 @@ data/index/
 # Keep the library folder itself: whether the PDFs are committed is the
 # owner's choice (licensing), so *.pdf under data/library is NOT ignored.
 !data/library/.gitkeep
+
+# Evaluation index cache (derived)
+.cache/
