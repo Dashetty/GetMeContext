@@ -1,0 +1,217 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R 12 0 R 14 0 R 16 0 R 18 0 R] /Count 8 >>
+endobj
+3 0 obj
+<< /Length 293 >>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+14 TL
+(Atlas API Specification) Tj
+T*
+(Section 1: Overview) Tj
+T*
+(All requests use HTTPS against https://api.atlas.example/v2.) Tj
+T*
+(Authenticate with a bearer token in the Authorization header.) Tj
+T*
+(Access tokens expire 60 minutes after they are issued.) Tj
+T*
+ET
+endstream
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 3 0 R >>
+endobj
+5 0 obj
+<< /Length 326 >>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+14 TL
+(Section 2: Rate limits) Tj
+T*
+(Each tenant may issue 600 requests per minute.) Tj
+T*
+(Exceeding the limit returns HTTP 429 with a Retry-After header.) Tj
+T*
+(Clients must back off exponentially and retry at most 5 times.) Tj
+T*
+(Sustained abuse results in a 24 hour block on the tenant.) Tj
+T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 290 >>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+14 TL
+(Section 3: Webhooks) Tj
+T*
+(Webhooks are retried 3 times over a 24 hour window.) Tj
+T*
+(Every payload is signed with HMAC-SHA256.) Tj
+T*
+(The signature travels in the X-Atlas-Signature header.) Tj
+T*
+(Verify the signature before trusting any payload.) Tj
+T*
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 277 >>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+14 TL
+(Section 4: Pagination) Tj
+T*
+(Listing endpoints use cursor pagination, not offsets.) Tj
+T*
+(The limit parameter defaults to 50 items.) Tj
+T*
+(The largest permitted limit is 200 items.) Tj
+T*
+(Pass next_cursor to fetch the following page.) Tj
+T*
+ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 9 0 R >>
+endobj
+11 0 obj
+<< /Length 273 >>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+14 TL
+(Section 5: Errors) Tj
+T*
+(Errors are returned as application/problem+json.) Tj
+T*
+(Validation failures return 422 with a field level detail.) Tj
+T*
+(Every response carries a request_id for support.) Tj
+T*
+(Never retry a 400 or a 422.) Tj
+T*
+ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 11 0 R >>
+endobj
+13 0 obj
+<< /Length 294 >>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+14 TL
+(Section 6: Idempotency) Tj
+T*
+(Send an Idempotency-Key header to make writes safe to repeat.) Tj
+T*
+(Keys are remembered for a 24 hour window.) Tj
+T*
+(Replaying a key returns the original response.) Tj
+T*
+(Reusing a key with a different body returns 409.) Tj
+T*
+ET
+endstream
+endobj
+14 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 13 0 R >>
+endobj
+15 0 obj
+<< /Length 323 >>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+14 TL
+(Section 7: Versioning) Tj
+T*
+(The v2 surface is stable for the life of the major version.) Tj
+T*
+(Breaking changes ship only in a new major version.) Tj
+T*
+(Each major version is supported for 12 months after its successor.) Tj
+T*
+(Deprecations are announced at least 6 months ahead.) Tj
+T*
+ET
+endstream
+endobj
+16 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 15 0 R >>
+endobj
+17 0 obj
+<< /Length 298 >>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+14 TL
+(Section 8: SDKs and support) Tj
+T*
+(Official SDKs exist for Python, Node, and Go.) Tj
+T*
+(The status page reports incidents within 15 minutes.) Tj
+T*
+(Support is reachable at support@atlas.example.) Tj
+T*
+(Include the request_id when filing a support ticket.) Tj
+T*
+ET
+endstream
+endobj
+18 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 17 0 R >>
+endobj
+xref
+0 19
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000162 00000 n 
+0000000506 00000 n 
+0000000681 00000 n 
+0000001058 00000 n 
+0000001233 00000 n 
+0000001574 00000 n 
+0000001749 00000 n 
+0000002077 00000 n 
+0000002253 00000 n 
+0000002578 00000 n 
+0000002755 00000 n 
+0000003101 00000 n 
+0000003278 00000 n 
+0000003653 00000 n 
+0000003830 00000 n 
+0000004180 00000 n 
+trailer
+<< /Size 19 /Root 1 0 R >>
+startxref
+4357
+%%EOF

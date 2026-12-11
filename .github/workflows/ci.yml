@@ -24,3 +24,9 @@ jobs:
 
       - name: Test
         run: pytest
+
+      # Offline retrieval evaluation. The hash embedder needs no API key and no
+      # model download, so this stays fast; the floor guards against a change
+      # that silently breaks chunk/page metadata.
+      - name: Evaluate retrieval
+        run: python -m eval.runner --embedder hash --min-recall 0.5

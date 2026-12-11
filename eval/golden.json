@@ -1,0 +1,146 @@
+{
+  "description": "Golden set for GetMeContext. Answerable questions must be grounded and cite the expected page; unanswerable ones must be refused.",
+  "corpus": ["orbit-handbook.pdf", "atlas-api-spec.pdf"],
+  "top_k": 5,
+  "questions": [
+    {
+      "id": "leave-annual",
+      "question": "How many days of annual leave do employees get?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 2, "fact": "24" }
+    },
+    {
+      "id": "leave-parental",
+      "question": "How long is parental leave?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 2, "fact": "18 weeks" }
+    },
+    {
+      "id": "leave-carryover",
+      "question": "How many unused annual leave days can I carry into the next year?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 2, "fact": "5" }
+    },
+    {
+      "id": "probation",
+      "question": "How long is the probation period?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 1, "fact": "90 days" }
+    },
+    {
+      "id": "start-date",
+      "question": "When do new employees start?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 1, "fact": "first Monday" }
+    },
+    {
+      "id": "expense-window",
+      "question": "How many days do I have to submit an expense receipt?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 3, "fact": "30" }
+    },
+    {
+      "id": "expense-limit",
+      "question": "What is the maximum expense a manager can approve alone?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 3, "fact": "500" }
+    },
+    {
+      "id": "token-ttl",
+      "question": "How long does an Atlas API access token stay valid?",
+      "answerable": true,
+      "expect": { "document": "atlas-api-spec.pdf", "page": 1, "fact": "60 minutes" }
+    },
+    {
+      "id": "rate-limit",
+      "question": "How many requests per minute may a tenant issue?",
+      "answerable": true,
+      "expect": { "document": "atlas-api-spec.pdf", "page": 2, "fact": "600" }
+    },
+    {
+      "id": "retry-policy",
+      "question": "How many times should a client retry after receiving a 429?",
+      "answerable": true,
+      "expect": { "document": "atlas-api-spec.pdf", "page": 2, "fact": "5" }
+    },
+    {
+      "id": "webhook-retries",
+      "question": "How many times are webhooks retried?",
+      "answerable": true,
+      "expect": { "document": "atlas-api-spec.pdf", "page": 3, "fact": "3" }
+    },
+    {
+      "id": "webhook-signature",
+      "question": "Which header carries the webhook signature?",
+      "answerable": true,
+      "expect": { "document": "atlas-api-spec.pdf", "page": 3, "fact": "X-Atlas-Signature" }
+    },
+    {
+      "id": "paraphrase-time-off",
+      "question": "How much paid time off do I get each year?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 2, "fact": "24" }
+    },
+    {
+      "id": "paraphrase-hammering",
+      "question": "What happens if a tenant keeps hammering the API?",
+      "answerable": true,
+      "expect": { "document": "atlas-api-spec.pdf", "page": 2, "fact": "24 hour block" }
+    },
+    {
+      "id": "paraphrase-webhook-safety",
+      "question": "How do I know a webhook really came from Atlas?",
+      "answerable": true,
+      "expect": { "document": "atlas-api-spec.pdf", "page": 3, "fact": "HMAC-SHA256" }
+    },
+    {
+      "id": "remote-days",
+      "question": "How many days a week can I work from home?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 5, "fact": "3 days" }
+    },
+    {
+      "id": "equipment-return",
+      "question": "When must I return my equipment after my last working day?",
+      "answerable": true,
+      "expect": { "document": "orbit-handbook.pdf", "page": 8, "fact": "5 days" }
+    },
+    {
+      "id": "page-size",
+      "question": "What is the largest limit I can request when listing items?",
+      "answerable": true,
+      "expect": { "document": "atlas-api-spec.pdf", "page": 4, "fact": "200" }
+    },
+    {
+      "id": "idempotency-window",
+      "question": "For how long are idempotency keys remembered?",
+      "answerable": true,
+      "expect": { "document": "atlas-api-spec.pdf", "page": 6, "fact": "24 hour" }
+    },
+    {
+      "id": "visa-sponsorship",
+      "question": "Does Orbit Labs sponsor work visas?",
+      "answerable": false
+    },
+    {
+      "id": "ceo-salary",
+      "question": "What is the salary of the CEO?",
+      "answerable": false
+    },
+    {
+      "id": "office-pets",
+      "question": "Are pets allowed in the Orbit Labs office?",
+      "answerable": false
+    },
+    {
+      "id": "subscription-refund",
+      "question": "How do I request a refund for an Atlas subscription?",
+      "answerable": false
+    },
+    {
+      "id": "headcount",
+      "question": "How many employees work at Orbit Labs?",
+      "answerable": false
+    }
+  ]
+}
