@@ -35,6 +35,11 @@ one treats the retrieval corpus as a real asset:
   vector index is a derived cache you can delete and rebuild.
 - **Citations you can verify.** The model sees numbered sources, and `read_page`
   lets it (or you) re-read the original page instead of trusting a chunk.
+- **Pages, not chunks, in the context.** Chunks decide *which* pages matter; the
+  model is then given those pages whole, from the PDF itself. A chunk is an
+  artefact of splitting; a citation is a page. When chunks from one verbose page
+  filled the result list, the answering page ranked sixth and the model
+  correctly refused a question the corpus did answer.
 - **An interface designed for agents, not just humans.** Four MCP tools with
   published input/output schemas, plus a prompt that encodes the refusal
   contract.
@@ -261,7 +266,8 @@ committed, so every number can be reproduced.
 | `refusal_accuracy` | **100%** (12 answered, 3 correctly refused) |
 | `fact_recall` | 100% |
 | `cited_expected_page` | **100%** |
-| latency p50 / p95 | **1.64s / 1.96s** |
+| dangling citations | none |
+| latency p50 / p95 | **2.58s / 4.08s** |
 
 ```bash
 python -m eval.runner --golden eval/golden-library.json \

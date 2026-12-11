@@ -35,6 +35,7 @@ __all__ = [
     "build_messages",
     "cited_indexes",
     "cited_sources",
+    "sanitize_citations",
     "build_pipeline",
     "format_context",
     "get_llm",
@@ -51,6 +52,7 @@ using ONLY the numbered sources provided.
 Rules:
 - Use only the sources. Never use outside knowledge or make assumptions.
 - Cite the sources you rely on with bracketed numbers, e.g. [1] or [2][3].
+- Only use numbers that appear in SOURCES above. Never invent a citation number.
 - If the answer is not in the sources, reply exactly:
   "{REFUSAL_MESSAGE}"
 - Be concise but complete. Use bullet points for lists and steps.
@@ -145,6 +147,23 @@ def to_chat_messages(
 def cited_indexes(answer: str) -> set[int]:
     """Citation numbers the answer actually used, e.g. ``{"1", "2"}`` for [1][2]."""
     return {int(match) for match in re.findall(r"\[(\d+)\]", answer or "")}
+
+
+def sanitize_citations(answer: str, sources: Sequence[Source]) -> str:
+    """Drop bracketed numbers that do not resolve to a real source.
+
+    Longer contexts tempt a model to invent a high number like [26] when only
+    five sources exist. A dangling citation is worse than no citation: it looks
+    precise while pointing at nothing, so it is removed rather than passed on.
+    """
+    available = {source.index for source in sources}
+
+    def replace(match: re.Match[str]) -> str:
+        return match.group(0) if int(match.group(1)) in available else ""
+
+    cleaned = re.sub(r"\[(\d+)\]", replace, answer or "")
+    # Removing a marker can leave a double space before the full stop.
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
 
 
 def cited_sources(answer: str, sources: Sequence[Source]) -> List[Source]:
@@ -317,9 +336,15 @@ class RAGPipeline:
     def answer(
         self, question: str, history: Sequence[Mapping[str, Any]] = ()
     ) -> Tuple[str, List[Source]]:
-        """Non-streaming convenience method used by tools, scripts, and tests."""
+        """Non-streaming convenience method used by tools, scripts, and tests.
+
+        Unresolvable citation markers are stripped, so callers never receive a
+        reference they cannot follow. Streamed text is left untouched because a
+        marker can be split across chunks.
+        """
         prepared = self.prepare(question, history)
-        return "".join(self.stream(prepared)), prepared.sources
+        text = "".join(self.stream(prepared))
+        return sanitize_citations(text, prepared.sources), prepared.sources
 
 
 def build_pipeline(retriever: Any, settings: Settings | None = None) -> RAGPipeline:

@@ -23,7 +23,7 @@
     "fact_recall": 1.0,
     "cited_expected_page": 1.0,
     "invalid_citations": {},
-    "latency_p50_s": 1.637,
-    "latency_p95_s": 1.962
+    "latency_p50_s": 2.583,
+    "latency_p95_s": 4.084
   }
 }

@@ -8,9 +8,11 @@ from getmecontext.rag import (
     REFUSAL_MESSAGE,
     FallbackLLM,
     RAGPipeline,
+    Source,
     build_messages,
     format_context,
     message_text,
+    sanitize_citations,
     to_chat_messages,
 )
 
@@ -230,3 +232,22 @@ def test_refusal_message_is_embedded_in_the_system_prompt():
     messages = build_messages(context="[1] a.pdf — page 1\ntext", question="q")
 
     assert REFUSAL_MESSAGE in messages[0].content
+
+
+# ── citation sanitising ──────────────────────────────────────────────
+def test_sanitize_citations_drops_numbers_that_do_not_exist():
+    sources = [Source(index=1, document="a.pdf", page=1, snippet="x")]
+    text = "Six months [1] and also invented [26]."
+    cleaned = sanitize_citations(text, sources)
+    assert "[1]" in cleaned
+    assert "[26]" not in cleaned
+    assert "  " not in cleaned
+
+
+def test_sanitize_citations_keeps_valid_markers_untouched():
+    sources = [
+        Source(index=1, document="a.pdf", page=1, snippet="x"),
+        Source(index=2, document="a.pdf", page=2, snippet="y"),
+    ]
+    text = "Both [1][2] agree."
+    assert sanitize_citations(text, sources) == text

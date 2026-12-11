@@ -33,6 +33,7 @@ from typing import Any, Iterable
 
 import chromadb
 from langchain_chroma import Chroma
+from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
 from getmecontext.chunking import split_documents
@@ -46,6 +47,99 @@ __all__ = ["Library", "DocumentInfo", "Hit", "SNIPPET_CHARS"]
 #: Characters of a chunk shown in search results. Small enough that five hits
 #: fit comfortably in a model's context.
 SNIPPET_CHARS = 240
+
+
+#: How many candidates to fetch per requested hit before collapsing by page.
+SEARCH_OVERSCAN = 3
+#: Upper bound on the text of one page included as context.
+#: Whole pages make answers precise but cost tokens; a very dense page should not
+#: be able to quadruple the prompt on its own.
+MAX_PAGE_CHARS = 6000
+
+
+def _page_key(doc: Document) -> tuple[str, int]:
+    return (str(doc.metadata.get("source", "")), int(doc.metadata.get("page", -1)))
+
+
+def _page_diverse(
+    results: Iterable[tuple[Document, float]],
+    k: int,
+    extra: int = 0,
+) -> list[tuple[Document, float]]:
+    """Rank pages, then spend leftover budget on the pages that ranked.
+
+    Chunks cut from one page are near-duplicates of each other. Without this a
+    single verbose page can fill every slot and bury the page that actually
+    answers: on a real failure, "probation period at CAM Industrial Services"
+    returned pages [6, 6, 2, 6, 34, 17] and the answering page ranked sixth
+    behind three copies of one irrelevant page.
+
+    Collapsing to one chunk per page fixes the ranking, but it also throws away
+    depth — with four slots going to page 17, the model saw the whole probation
+    section; with one slot it saw a single sentence and answered tangentially.
+    So ``extra`` top-up chunks are taken from pages that already made the cut,
+    never from pages that did not.
+
+    ``results`` is assumed to be ordered by decreasing relevance.
+    """
+    grouped: dict[tuple[str, int], list[tuple[Document, float]]] = {}
+    order: list[tuple[str, int]] = []
+    for doc, score in results:
+        key = _page_key(doc)
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+        grouped[key].append((doc, score))
+
+    selected = [grouped[key][0] for key in order[:k]]
+    if extra > 0:
+        for key in order[:k]:
+            for item in grouped[key][1:]:
+                if len(selected) >= k + extra:
+                    break
+                selected.append(item)
+    return selected
+
+
+class PageDiverseRetriever:
+    """Retriever that ranks *pages* and returns them whole.
+
+    Citations are page-level, so the context should be too. Chunks are used only
+    to score which pages are worth reading; once a page is selected its full text
+    is fetched from the original PDF, the same text ``read_page`` returns.
+
+    This removes two failure modes at once: a verbose page crowding the list via
+    near-duplicate chunks, and the model answering from a fragment cut mid-rule.
+    """
+
+    def __init__(self, library: Library, k: int, overscan: int = SEARCH_OVERSCAN):
+        self._library = library
+        self.k = max(int(k), 1)
+        self._overscan = overscan
+
+    def invoke(self, query: str, config: Any = None, **kwargs: Any) -> list[Document]:
+        pool = max(self.k * self._overscan, self.k)
+        results = self._library._store.similarity_search_with_relevance_scores(query, k=pool)
+        documents: list[Document] = []
+        for doc, _score in _page_diverse(results, self.k):
+            source = str(doc.metadata.get("source", ""))
+            page0 = int(doc.metadata.get("page", -1))
+            try:
+                text = self._library.read_page(source, page0 + 1)
+            except LibraryError:
+                # Page disappeared between indexing and retrieval; the chunk is
+                # still valid evidence, so degrade rather than fail the answer.
+                text = doc.page_content
+            if len(text) > MAX_PAGE_CHARS:
+                text = text[:MAX_PAGE_CHARS]
+            documents.append(
+                Document(page_content=text, metadata={"source": source, "page": page0})
+            )
+        return documents
+
+    def get_relevant_documents(self, query: str) -> list[Document]:
+        """Compatibility alias for callers using the pre-``invoke`` interface."""
+        return self.invoke(query)
 
 
 @dataclass(frozen=True)
@@ -198,8 +292,10 @@ class Library:
     ) -> list[Hit]:
         """Semantic search across the library, optionally scoped to one file.
 
-        Returns hits ordered by decreasing relevance. ``score`` is cosine
-        relevance in ``[0, 1]``: 1 is near-identical, 0 is unrelated.
+        Returns hits ordered by decreasing relevance, at most one per page, so a
+        verbose page cannot crowd out the rest of the library. Fewer than ``k``
+        hits means the library simply does not have ``k`` distinct pages for this
+        query. ``score`` is cosine relevance in ``[0, 1]``.
         """
         text = (query or "").strip()
         if not text:
@@ -220,7 +316,9 @@ class Library:
         if self.count_chunks() == 0:
             return []
 
-        results = self._store.similarity_search_with_relevance_scores(text, k=limit, filter=where)
+        results = self._store.similarity_search_with_relevance_scores(
+            text, k=max(limit * SEARCH_OVERSCAN, limit), filter=where
+        )
         return [
             Hit(
                 document=str(doc.metadata.get("source", "document")),
@@ -229,7 +327,7 @@ class Library:
                 score=round(float(score), 4),
                 chunk_index=int(doc.metadata.get("chunk_index", 0)),
             )
-            for doc, score in results
+            for doc, score in _page_diverse(results, limit)[:limit]
         ]
 
     def read_page(self, document: str, page: int) -> str:
@@ -247,11 +345,8 @@ class Library:
         return read_page_text(path, int(page))
 
     def retriever(self, k: int | None = None) -> Any:
-        """LangChain retriever over this library, for the RAG pipeline."""
-        return self._store.as_retriever(
-            search_type="similarity",
-            search_kwargs={"k": int(k if k is not None else self.settings.top_k)},
-        )
+        """Page-diverse retriever over this library, for the RAG pipeline."""
+        return PageDiverseRetriever(self, int(k if k is not None else self.settings.top_k))
 
     # ── writes ───────────────────────────────────────────────────────
     def ingest_file(
